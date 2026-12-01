@@ -233,25 +233,27 @@ fn load_system() -> Option<Api> {
     }
 }
 
+fn load_bundled_pair(dir: &Path) -> Option<Api> {
+    // Scoop refuses to update while OpenConsole.exe is running from its app directory. Each pane uses a
+    // matched copy outside it, with both files beside each other.
+    let files = ["conpty.dll", "OpenConsole.exe", "VERSION"].map(|name| dir.join(name));
+    if !files[..2].iter().all(|file| file.is_file()) {
+        return None;
+    }
+    let relocated = relocate("conpty", &files).map_err(|e| eprintln!("conpty: not copied out of {}: {e}", dir.display())).ok();
+    relocated.as_deref().and_then(load_bundled).or_else(|| load_bundled(dir))
+}
+
 fn api() -> io::Result<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf));
-        // From a copy outside the app's folder: Scoop refuses to update while any program runs from that folder, and the
-        // OpenConsole of every pane would be one. conpty.dll starts the OpenConsole.exe beside it, so the copy has both.
-        let relocated = exe_dir.as_deref().and_then(|dir| {
-            let files = ["conpty.dll", "OpenConsole.exe", "VERSION"].map(|name| dir.join(name));
-            files[..2].iter().all(|file| file.is_file()).then(|| relocate("conpty", &files)).and_then(|copied| {
-                copied.map_err(|e| eprintln!("conpty: not copied out of {}: {e}", dir.display())).ok()
-            })
-        });
-        relocated
-            .as_deref()
-            .and_then(load_bundled)
-            .or_else(|| exe_dir.as_deref().and_then(load_bundled))
-            .or_else(load_system)
+        let exe = std::env::current_exe().ok();
+        let bundled = exe.as_deref().and_then(Path::parent).and_then(load_bundled_pair);
+        // Cargo may run debug and test binaries from nested directories of other crates. The build script stages
+        // the pair in this crate's output directory as well so those binaries can load the same backend.
+        #[cfg(debug_assertions)]
+        let bundled = bundled.or_else(|| load_bundled_pair(Path::new(env!("OUT_DIR"))));
+        bundled.or_else(load_system)
     })
     .as_ref()
     .ok_or_else(|| io::Error::other("ConPTY is not available on this system"))

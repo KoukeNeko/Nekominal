@@ -58,7 +58,8 @@ jobs:
       - name: Install the system libraries
         run: >
           sudo apt-get update && sudo apt-get install -y
-          libwayland-dev libxkbcommon-dev libx11-dev libfontconfig1 libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          libwayland-dev libxkbcommon-dev libx11-dev libfontconfig1 libvulkan1 mesa-vulkan-drivers
+          fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji
       - name: Install the Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
