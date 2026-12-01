@@ -146,26 +146,33 @@ fn trim_end(url: &[char]) -> usize {
 /// drive or `.\` or `..\`, or that has a folder and a file name with an extension. Whether the file is there is the
 /// caller's to check.
 pub fn find_paths(cells: &[char]) -> Vec<Range<usize>> {
-    let breaks = |c: char| c == '\0' || c.is_whitespace() || "\"'`<>()[]{}|".contains(c);
     let mut found = Vec::new();
     let mut at = 0;
     while at < cells.len() {
-        if breaks(cells[at]) {
+        if path_word_break(cells[at]) {
             at += 1;
             continue;
         }
         let mut start = at;
-        while at < cells.len() && !breaks(cells[at]) {
+        while at < cells.len() && !path_word_break(cells[at]) {
             at += 1;
         }
         start += drive_start(&cells[start..at]);
         let word: String = cells[start..at].iter().collect();
-        let trimmed = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let trimmed = trim_path_end(&word);
         if looks_like_path(split_position(trimmed).0) {
             found.push(start..start + trimmed.chars().count());
         }
     }
     found
+}
+
+pub(crate) fn path_word_break(c: char) -> bool {
+    c == '\0' || c.is_whitespace() || "\"'`<>()[]{}|".contains(c)
+}
+
+pub(crate) fn trim_path_end(word: &str) -> &str {
+    word.trim_end_matches(['.', ',', ';', ':', '!', '?'])
 }
 
 /// Where in a word between blanks its path starts: at a drive glued to a word before it (`分組列：C:\x.png`, `out=C:\x`),

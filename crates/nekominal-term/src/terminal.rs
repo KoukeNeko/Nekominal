@@ -2060,17 +2060,23 @@ impl TerminalCore {
             // shell reported. The uri stays the text, position and all, for the editor to go to.
             // shortcut: the check reads the disk on every pointer move over a path; cache it if a slow drive shows.
             None => {
-                let found = links::find_paths(&text).into_iter().find(|range| range.contains(&at))?;
-                let written: String = text[found.clone()].iter().collect();
-                let path = std::path::Path::new(links::split_position(&written).0);
-                let whole = match &self.folder {
-                    _ if path.is_absolute() => path.to_path_buf(),
-                    Some(folder) => std::path::Path::new(folder).join(path),
-                    None => return None,
+                let path = || {
+                    let found = links::find_paths(&text).into_iter().find(|range| range.contains(&at))?;
+                    let written: String = text[found.clone()].iter().collect();
+                    let path = std::path::Path::new(links::split_position(&written).0);
+                    let whole = match &self.folder {
+                        _ if path.is_absolute() => path.to_path_buf(),
+                        Some(folder) => std::path::Path::new(folder).join(path),
+                        None => return None,
+                    };
+                    // `.\x` and `..\x` keep their dots through `join`, and the link checks refuse a dot name.
+                    let whole = std::path::absolute(&whole).unwrap_or(whole);
+                    Some((found, links::openable(&links::file_uri(&whole.to_string_lossy()))?))
                 };
-                // `.\x` and `..\x` keep their dots through `join`, and the link checks refuse a dot name.
-                let whole = std::path::absolute(&whole).unwrap_or(whole);
-                (found, links::openable(&links::file_uri(&whole.to_string_lossy()))?)
+                match path() {
+                    Some(path) => path,
+                    None => return self.hard_wrapped_path_at(here, column, offset),
+                }
             }
         };
         let uri: String = text[found.clone()].iter().collect();
@@ -2083,6 +2089,80 @@ impl TerminalCore {
             })
             .collect();
         Some(Link { uri, target, spans })
+    }
+
+    /// Claude Code writes long list items as separate terminal lines with a hanging indent, even when the path
+    /// breaks mid-word. Follow the indent back to a drive path at the start of a bullet and check the joined path.
+    fn hard_wrapped_path_at(&self, here: i32, column: usize, offset: i32) -> Option<Link> {
+        let grid = self.term.grid();
+        let columns = self.columns();
+        let char_at = |line, col| grid[Line(line)][Column(col)].c;
+        let indent_of = |line| (0..columns).find(|&col| char_at(line, col) != ' ');
+        let wraps = |line| grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE);
+        let bullet_at = |line, indent| {
+            // Claude prefixes the first line of a response with its own marker before the Markdown bullet.
+            let col = if char_at(line, indent) == '●' { indent + 2 } else { indent };
+            (col + 2 < columns && matches!(char_at(line, col), '-' | '•') && char_at(line, col + 1) == ' ').then_some(col)
+        };
+
+        let indent = indent_of(here)?;
+        let start = bullet_at(here, indent).map_or(indent, |bullet| bullet + 2);
+        if start < 2 || start + 2 >= columns || column < start {
+            return None;
+        }
+        let bullet = start - 2;
+        let mut first = here;
+        loop {
+            match indent_of(first) {
+                Some(indent) if bullet_at(first, indent) == Some(bullet) => break,
+                Some(indent) if indent == start => (),
+                _ => return None,
+            }
+            if first <= self.term.topmost_line().0 || here - first >= MAX_LINK_ROWS || wraps(first - 1) {
+                return None;
+            }
+            first -= 1;
+        }
+        if !char_at(first, start).is_ascii_alphabetic() || char_at(first, start + 1) != ':' || !matches!(char_at(first, start + 2), '\\' | '/') {
+            return None;
+        }
+
+        let mut path = String::new();
+        let mut spans = Vec::new();
+        for line in first..=(here + MAX_LINK_ROWS).min(self.term.bottommost_line().0) {
+            if wraps(line) || (line != first && indent_of(line) != Some(start)) {
+                break;
+            }
+            let last_col = grid[Line(line)].line_length().0;
+            let end = (start..last_col).find(|&col| links::path_word_break(char_at(line, col))).unwrap_or(last_col);
+            if end <= start || (line == here && column >= end) {
+                break;
+            }
+            let fragment_start = path.len();
+            path.extend((start..end).map(|col| char_at(line, col)));
+            if path.len() > links::MAX_LINK_BYTES {
+                break;
+            }
+            let row = usize::try_from(line + offset).ok().filter(|&row| row < self.rows());
+            let uri = links::trim_path_end(&path);
+            if line != first && line >= here && uri.len() > fragment_start {
+                let filename = links::split_position(uri).0;
+                // Trimmed punctuation is ASCII, one byte and one cell per character.
+                let link_end = end - (path.len() - uri.len());
+                if (line != here || column < link_end)
+                    && std::path::Path::new(filename).extension().is_some()
+                    && let Some(target) = links::openable(&links::file_uri(filename))
+                {
+                    spans.extend(row.map(|row| (row, start, link_end)));
+                    return Some(Link { uri: uri.to_owned(), target, spans });
+                }
+            }
+            if end != last_col {
+                break;
+            }
+            spans.extend(row.map(|row| (row, start, end)));
+        }
+        None
     }
 }
 

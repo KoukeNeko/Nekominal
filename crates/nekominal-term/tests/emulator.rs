@@ -1287,6 +1287,33 @@ fn a_url_in_the_text_is_a_link_without_the_punctuation_after_it() {
     assert_eq!(core.link_at(0, 52), None, "the closing bracket and the full stop are not");
 }
 
+#[cfg(windows)]
+#[test]
+fn a_claude_image_path_with_hard_line_breaks_is_a_link_from_every_fragment() {
+    let image = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\assets\screenshots\yazi-preview.png");
+    let image = std::fs::canonicalize(image).unwrap();
+    let path = image.to_str().unwrap().trim_start_matches(r"\\?\");
+    let (prefix, _) = path.rsplit_once("yazi-preview.png").unwrap();
+    let start = format!("● - {prefix}yazi-");
+    let mut core = core(start.chars().count() + 1, 5);
+    feed(&mut core, &format!("\x1b[35m{start}\r\n    pre\r\n    view.png:\x1b[0m 截圖說明"));
+
+    let link = core.link_at(0, 4).expect("the drive at the start of the path");
+    assert_eq!(link.uri, path);
+    assert_eq!(link.target, path);
+    assert_eq!(link.spans, [(0, 4, start.chars().count()), (1, 4, 7), (2, 4, 12)]);
+    assert_eq!(core.link_at(1, 6), Some(link.clone()));
+    assert_eq!(core.link_at(2, 11), Some(link));
+    assert_eq!(core.link_at(0, 2), None, "the bullet");
+    assert_eq!(core.link_at(1, 3), None, "the hanging indent");
+    assert_eq!(core.link_at(2, 12), None, "the separator before the caption");
+
+    feed(&mut core, "\r\n\r\n\r\n");
+    let link = core.link_at(0, 6).expect("the start of the path has scrolled out of view");
+    assert_eq!(link.target, path);
+    assert_eq!(link.spans, [(0, 4, 7), (1, 4, 12)]);
+}
+
 #[test]
 fn a_url_that_wraps_is_found_from_any_of_its_rows_and_its_cells_are_all_marked() {
     let mut core = core(12, 5);
