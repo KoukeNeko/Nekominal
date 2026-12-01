@@ -39,14 +39,14 @@ impl App {
     /// request's, else the one it showed while the pointer is on the card.
     fn pr_card_target(&mut self) -> Option<(github::PullRequest, Rect)> {
         let shown = match self.hover {
-            Hit::Badge(k) => self.badge_hits.get(k).and_then(|(_, chip)| chip.tab).map(|tab| (tab, k)),
+            Hit::Badge(k) => self.badge_hits.get(k).filter(|(_, chip)| chip.look != badges::Look::Port).and_then(|(_, chip)| chip.tab).map(|tab| (tab, k)),
             Hit::PrCard | Hit::PrOpen | Hit::PrCopy | Hit::PrDismiss => self.pr_card,
             _ => None,
         };
         self.pr_card = shown;
         // The badge it hangs from: the one the pointer was on (a tab has one on its row and one in the title bar).
         let (tab, k) = shown?;
-        let anchor = self.badge_hits.get(k).filter(|(_, chip)| chip.tab == Some(tab)).map(|(rect, _)| *rect)?;
+        let anchor = self.badge_hits.get(k).filter(|(_, chip)| chip.tab == Some(tab) && chip.look != badges::Look::Port).map(|(rect, _)| *rect)?;
         Some((self.badges.pull_request.get(&tab)?.clone(), anchor))
     }
 

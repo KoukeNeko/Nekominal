@@ -1,6 +1,6 @@
 //! The badges of a tab: the pull request of the branch its folder is on (`github.rs`), and the TCP ports the programs of
 //! its panes listen on (`ports.rs`). Read with the job tick, once a second. They are drawn as small pills on a third line
-//! of a row of the list, and for the selected tab in the title bar; a click opens the pull request or the port.
+//! of a row of the list, and for the selected tab in the title bar; a click opens the pull request or the port details.
 
 use super::*;
 use crate::{github, ports};
@@ -28,19 +28,25 @@ pub enum Look {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    PullRequest(String),
+    Port(ports::Endpoint),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chip {
     pub look: Look,
     pub text: String,
     /// The failing checks, in a bubble after the number.
     pub count: Option<u32>,
-    /// What a click opens.
-    pub url: String,
-    /// The tab whose pull request it is, for its card; none for a port.
+    /// What the badge represents.
+    pub target: Target,
+    /// The tab that owns the badge.
     pub tab: Option<u64>,
 }
 
 /// The badges of a pull request and of ports: the pull request first, then each port.
-pub fn chips(pr: Option<&github::PullRequest>, listening: &[u16]) -> Vec<Chip> {
+pub fn chips(pr: Option<&github::PullRequest>, listening: &[ports::Endpoint]) -> Vec<Chip> {
     let pr = pr.map(|pr| {
         let checks = pr.checks;
         let look = match pr.state {
@@ -52,9 +58,15 @@ pub fn chips(pr: Option<&github::PullRequest>, listening: &[u16]) -> Vec<Chip> {
             github::State::Open if checks.passing > 0 => Look::Passing,
             github::State::Open => Look::Open,
         };
-        Chip { look, text: format!("#{}", pr.number), count: (look == Look::Failing).then_some(checks.failing), url: pr.url.clone(), tab: None }
+        Chip { look, text: format!("#{}", pr.number), count: (look == Look::Failing).then_some(checks.failing), target: Target::PullRequest(pr.url.clone()), tab: None }
     });
-    let ports = listening.iter().map(|&port| Chip { look: Look::Port, text: port.to_string(), count: None, url: ports::url(port), tab: None });
+    let ports = listening.iter().enumerate().map(|(i, &endpoint)| {
+        let address = endpoint.address;
+        let same_port = |other: &ports::Endpoint| other.address.port() == address.port();
+        let repeated = listening[..i].last().is_some_and(same_port) || listening.get(i + 1).is_some_and(same_port);
+        let text = if repeated { address.to_string() } else { address.port().to_string() };
+        Chip { look: Look::Port, text, count: None, target: Target::Port(endpoint), tab: None }
+    });
     pr.into_iter().chain(ports).collect()
 }
 
@@ -126,8 +138,8 @@ pub struct Badges {
     pub repo: HashMap<u64, Repo>,
     /// By the uid of the tab: the pull request of the branch of its focused pane's folder.
     pub pull_request: HashMap<u64, github::PullRequest>,
-    /// By the uid of the tab: the ports its panes listen on, ascending; open one at `ports::url`.
-    pub ports: HashMap<u64, Vec<u16>>,
+    /// By the uid of the tab: the browser endpoints its panes listen on, sorted by port.
+    pub ports: HashMap<u64, Vec<ports::Endpoint>>,
     /// The pull requests (their links) whose badge was dismissed on its card, until the app starts again.
     pub dismissed: std::collections::HashSet<String>,
 }
@@ -135,16 +147,20 @@ pub struct Badges {
 impl Badges {
     /// The badges of a tab as a line of text, for a row of the agents panel.
     pub fn text(&self, uid: u64) -> Option<String> {
-        let ports = self.ports.get(&uid).map(|ports| ports.iter().map(|p| format!(":{p}")).collect::<Vec<_>>().join(" "));
+        let ports = self.ports.get(&uid).map(|ports| {
+            let mut numbers: Vec<_> = ports.iter().map(|endpoint| endpoint.address.port()).collect();
+            numbers.dedup();
+            numbers.iter().map(|number| format!(":{number}")).collect::<Vec<_>>().join(" ")
+        });
         let parts: Vec<String> = [self.pull_request.get(&uid).map(github::PullRequest::summary), ports].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
     }
 
-    /// The badges of a tab, its pull request's naming the tab for its card; none for a pull request dismissed.
+    /// The badges of a tab, each naming the tab for its card.
     pub fn chips(&self, uid: u64) -> Vec<Chip> {
         let pr = self.pull_request.get(&uid).filter(|pr| !self.dismissed.contains(&pr.url));
         let mut chips = chips(pr, self.ports.get(&uid).map_or(&[], Vec::as_slice));
-        if let Some(chip) = chips.first_mut().filter(|chip| chip.look != Look::Port) {
+        for chip in &mut chips {
             chip.tab = Some(uid);
         }
         chips
@@ -221,7 +237,7 @@ impl App {
             Look::Port => g.mark(g.cyan),
         });
         let tint = |alpha: u8| Color([color.0[0], color.0[1], color.0[2], alpha]);
-        let hover = self.hover == Hit::Badge(self.badge_hits.len());
+        let hover = self.hover == Hit::Badge(self.badge_hits.len()) || self.port_card.as_ref().is_some_and(|card| card.is_anchor(chip, rect));
         self.ui.rrect(rect, rect.h / 2.0, tint(if hover { 64 } else { 36 }), None);
         let mark = Rect::new(rect.x + 3.0, rect.y + (rect.h - ICON) / 2.0, ICON, ICON);
         let (cx, cy, r) = (mark.x + ICON / 2.0, mark.y + ICON / 2.0, 3.2);
@@ -258,6 +274,11 @@ impl App {
 mod tests {
     use super::*;
 
+    fn local(port: u16) -> ports::Endpoint {
+        let address = ([127, 0, 0, 1], port).into();
+        ports::Endpoint { pid: 1, bound: address, address }
+    }
+
     #[test]
     fn a_worktree_goes_under_its_main_repository_and_anything_else_is_its_own() {
         let root = std::path::Path::new(r"D:\src\app-fix");
@@ -283,7 +304,7 @@ mod tests {
     fn the_text_of_the_badges_says_the_pull_request_then_the_ports() {
         let mut badges = Badges::default();
         assert_eq!(badges.text(1), None);
-        badges.ports.insert(1, vec![3000, 5173]);
+        badges.ports.insert(1, vec![local(3000), local(5173)]);
         assert_eq!(badges.text(1).as_deref(), Some(":3000 :5173"));
         let pr = github::parse(r#"{"number":4,"state":"MERGED","isDraft":false,"url":"u","statusCheckRollup":[]}"#).unwrap();
         badges.pull_request.insert(1, pr);
@@ -306,11 +327,11 @@ mod tests {
         assert_eq!(look(pr("MERGED", false, fail)), Look::Merged);
         assert_eq!(look(pr("CLOSED", false, "")), Look::Closed);
 
-        let failing = chips(Some(&pr("OPEN", false, &format!("{fail},{fail},{pass}"))), &[8080]);
+        let failing = chips(Some(&pr("OPEN", false, &format!("{fail},{fail},{pass}"))), &[local(8080)]);
         assert_eq!((failing[0].text.as_str(), failing[0].count), ("#142", Some(2)));
         assert_eq!(chips(Some(&pr("OPEN", false, pass)), &[])[0].count, None, "only failures are counted");
-        assert_eq!(failing[1], Chip { look: Look::Port, text: "8080".into(), count: None, url: ports::url(8080), tab: None });
-        assert_eq!(chips(None, &[3000, 5173]).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["3000", "5173"]);
+        assert_eq!(failing[1], Chip { look: Look::Port, text: "8080".into(), count: None, target: Target::Port(local(8080)), tab: None });
+        assert_eq!(chips(None, &[local(3000), local(5173)]).iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["3000", "5173"]);
         assert!(chips(None, &[]).is_empty());
     }
 
@@ -350,7 +371,7 @@ mod tests {
         let mut badges = Badges::default();
         badges.pull_request.insert(1, pr("OPEN", false, r#"{"state":"FAILURE"}"#));
         assert_eq!(badges.text(1).as_deref(), Some("#142 open \u{b7} \u{2717}1"));
-        badges.ports.insert(2, (3000..3006).collect());
+        badges.ports.insert(2, (3000..3006).map(local).collect());
         assert_eq!(badges.text(2).as_deref(), Some(":3000 :3001 :3002 :3003 :3004 :3005"));
         assert_eq!(badges.chips(2).len(), 6);
         assert_eq!(badges.text(3), None, "another tab");
@@ -360,22 +381,28 @@ mod tests {
     fn the_badge_of_a_pull_request_names_its_tab_for_the_card_until_it_is_dismissed() {
         let mut badges = Badges::default();
         badges.pull_request.insert(1, pr("OPEN", false, ""));
-        badges.ports.insert(1, vec![3000]);
+        badges.ports.insert(1, vec![local(3000)]);
         let shown = badges.chips(1);
-        assert_eq!(shown.iter().map(|chip| chip.tab).collect::<Vec<_>>(), [Some(1), None], "the pull request's, not the port's");
-        badges.dismissed.insert(shown[0].url.clone());
+        assert_eq!(shown.iter().map(|chip| chip.tab).collect::<Vec<_>>(), [Some(1), Some(1)]);
+        let Target::PullRequest(url) = &shown[0].target else { panic!("the first badge is a pull request") };
+        badges.dismissed.insert(url.clone());
         assert_eq!(badges.chips(1).iter().map(|chip| chip.text.as_str()).collect::<Vec<_>>(), ["3000"], "dismissed: the ports stay");
     }
 
     #[test]
-    fn a_click_on_a_badge_opens_its_pull_request_or_its_port() {
-        let drawn: Vec<(Rect, Chip)> = chips(Some(&pr("OPEN", false, "")), &[3000])
+    fn a_badge_identifies_its_own_pull_request_or_port_and_disambiguates_repeated_port_numbers() {
+        let address = "[::1]:5173".parse().unwrap();
+        let v6 = ports::Endpoint { pid: 2, bound: address, address };
+        let drawn: Vec<(Rect, Chip)> = chips(Some(&pr("OPEN", false, "")), &[local(5173), v6])
             .into_iter()
-            .zip(place(&[40.0, 40.0], 200.0))
+            .zip(place(&[40.0, 40.0, 40.0], 200.0))
             .map(|(chip, rect)| (rect, chip))
             .collect();
-        assert_eq!(at(&drawn, 10.0, 8.0).map(|k| drawn[k].1.url.as_str()), Some("https://github.com/o/r/pull/142"));
-        assert_eq!(at(&drawn, 50.0, 8.0).map(|k| drawn[k].1.url.as_str()), Some("http://localhost:3000"));
+        let target = |x| at(&drawn, x, 8.0).map(|k| &drawn[k].1.target);
+        assert_eq!(target(10.0), Some(&Target::PullRequest("https://github.com/o/r/pull/142".into())));
+        assert_eq!(target(50.0), Some(&Target::Port(local(5173))));
+        assert_eq!(target(95.0), Some(&Target::Port(v6)));
+        assert_eq!((drawn[1].1.text.as_str(), drawn[2].1.text.as_str()), ("127.0.0.1:5173", "[::1]:5173"));
         assert_eq!(at(&drawn, 42.0, 8.0), None, "the gap between two badges");
         assert_eq!(at(&drawn, 10.0, 30.0), None);
     }

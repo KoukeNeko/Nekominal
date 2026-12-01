@@ -57,6 +57,7 @@ mod context_card;
 mod branch_card;
 mod image_tip;
 mod pr_card;
+mod port_card;
 mod subagents_card;
 mod subagents_drawer;
 pub(crate) mod automation;
@@ -440,6 +441,7 @@ pub struct App {
     pr_card: Option<(u64, usize)>,
     pr_card_rect: Option<Rect>,
     pr_buttons: Option<[Rect; 3]>,
+    port_card: Option<port_card::PortCard>,
     /// The subagents piece of the bar, its card (with the gap above it) and the card's rows as they were drawn last, and
     /// what the drawer shows while it is open.
     subagents_rect: Option<Rect>,
@@ -883,6 +885,7 @@ impl App {
             pr_card: None,
             pr_card_rect: None,
             pr_buttons: None,
+            port_card: None,
             subagents_rect: None,
             sub_card_rect: None,
             sub_rows: Vec::new(),
@@ -1653,7 +1656,10 @@ impl App {
     }
 
     pub fn on_activate(&mut self, active: bool) {
-        if !active { self.close_popup(); }
+        if !active {
+            self.close_popup();
+            self.close_port_card();
+        }
         // Another window may have changed the settings while this one was in the background: take them before this one
         // changes and writes its own copy.
         if active {
@@ -1869,6 +1875,9 @@ impl App {
             return if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h { Hit::Pane } else { Hit::None };
         }
         let (x, y) = self.point(x, y);
+        if let Some(hit) = self.port_card.as_ref().and_then(|card| card.hit(x, y)) {
+            return hit;
+        }
         if self.plate_rect.is_some_and(|plate| plate.contains(x, y)) {
             return Hit::Plate;
         }
@@ -1948,6 +1957,11 @@ impl App {
         if hit != self.hover {
             self.hover = hit;
             self.redraw();
+        }
+        if port_card::is_card_hit(hit) && !self.buttons.contains(&true) {
+            self.over_splitter = None;
+            self.refresh_hover_link(0, 0, None);
+            return;
         }
         if self.side_drag.is_some() {
             // The sidebar follows the pointer, between the widths a list reads at, and the panes move with it.
@@ -2081,7 +2095,7 @@ impl App {
         match self.over_splitter {
             Some(Axis::Row) => Some(Cursor::ResizeH),
             Some(Axis::Column) => Some(Cursor::ResizeV),
-            None => (self.hand || self.hover == Hit::BranchRemote).then_some(Cursor::Hand),
+            None => (self.hand || matches!(self.hover, Hit::BranchRemote | Hit::PortOpen | Hit::PortCopy)).then_some(Cursor::Hand),
         }
     }
 
@@ -2130,6 +2144,12 @@ impl App {
             return Capture::None;
         }
         let hit = self.hit_test(x, y);
+        if port_card::is_card_hit(hit) && button != MouseButton::Left && !self.buttons.contains(&true) {
+            return Capture::None;
+        }
+        if down && !port_card::is_card_hit(hit) && !matches!(hit, Hit::Badge(_)) {
+            self.close_port_card();
+        }
         if self.page_shown() && self.side_drag.is_none() && settings_tab::button_to_page(hit, self.pressed != Hit::None, self.page.as_ref().is_some_and(|page| page.drag.is_some())) {
             let (x, y) = self.point(x, y);
             return self.page_button(x, y, button, down);
@@ -2204,11 +2224,8 @@ impl App {
                     Hit::Plate => self.open_tab_list(),
                     Hit::Menu => self.open_menu(),
                     Hit::Waiting => self.run(Command::TabNextNeedsResponse),
-                    Hit::Badge(k) => {
-                        if let Some((_, chip)) = self.badge_hits.get(k) {
-                            open_link(&chip.url);
-                        }
-                    }
+                    Hit::Badge(k) => self.badge_action(k),
+                    Hit::PortOpen | Hit::PortCopy => self.port_card_action(hit),
                     Hit::Sidebar => self.run(Command::ViewSidebar),
                     Hit::SubRow(k) => {
                         if let Some((_, target)) = self.sub_rows.get(k).cloned() {
@@ -2313,11 +2330,13 @@ impl App {
 
     pub fn on_wheel(&mut self, x: i32, y: i32, delta: i16, time_ms: u32) {
         if self.popup_keeps_owner_active() { return; }
+        let hit = self.hit_test(x, y);
+        if port_card::is_card_hit(hit) { return; }
         if self.page_shown() {
             self.page_wheel(delta);
             return;
         }
-        if self.layout.sidebar.is_some() && matches!(self.hit_test(x, y), Hit::Side | Hit::Chip(_) | Hit::ChipClose(_) | Hit::Badge(_)) {
+        if self.layout.sidebar.is_some() && matches!(hit, Hit::Side | Hit::Chip(_) | Hit::ChipClose(_) | Hit::Badge(_)) {
             return self.scroll_sidebar(x, y, delta);
         }
         if let Some(id) = self.tab().and_then(|t| t.pane_at(x, y)) {
@@ -3001,6 +3020,12 @@ impl App {
             if vk_code == 0x1B { self.close_popup(); } else { self.popup_key(vk_code, repeat); }
             return true;
         }
+        if self.port_card_key(vk_code, repeat) {
+            if !repeat {
+                self.shortcut_keys.push(scan);
+            }
+            return true;
+        }
         if self.page_shown() {
             return self.page_tab_key(vk_code, scan, extended, repeat);
         }
@@ -3308,6 +3333,7 @@ impl App {
         self.paint_subagents_drawer();
         self.paint_row_tip();
         self.paint_image_tip();
+        self.paint_port_card();
     }
 
     /// Draws the panels in their own window, over the acrylic of the system like the pop-ups (`panels.rs`), and hides that

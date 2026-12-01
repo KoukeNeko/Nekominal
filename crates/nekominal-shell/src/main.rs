@@ -56,8 +56,6 @@ mod panels;
 mod plat;
 mod popup;
 mod push;
-#[cfg_attr(windows, path = "ports.rs")]
-#[cfg_attr(unix, path = "ports_unix.rs")]
 mod ports;
 mod preview;
 mod remove_dialog;

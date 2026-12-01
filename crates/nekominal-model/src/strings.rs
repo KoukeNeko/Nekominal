@@ -561,6 +561,12 @@ texts! {
     // The card of a pull request, under its badge while the pointer is on it: its state, checks, review and merge, and
     // its buttons. {0} is a login or a count.
     PrOpenOnGitHub "pr.openOnGitHub";
+    PortListening "port.listening";
+    PortBound "port.bound";
+    PortFamily "port.family";
+    PortProcess "port.process";
+    PortOpenBrowser "port.openBrowser";
+    PortCopied "port.copied";
     PrDismiss "pr.dismiss";
     PrStateOpen "pr.stateOpen";
     PrStateDraft "pr.stateDraft";

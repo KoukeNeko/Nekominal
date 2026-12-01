@@ -79,6 +79,10 @@ pub enum Hit {
     PrOpen,
     PrCopy,
     PrDismiss,
+    /// The port details and its two actions.
+    PortCard,
+    PortOpen,
+    PortCopy,
     /// The branch of the focused pane's folder in the bar: the pointer on it shows the branch card (`app/branch_card.rs`);
     /// and the card, which the pointer on it keeps open.
     Branch,
