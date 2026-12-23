@@ -22,7 +22,7 @@ use windows::{
                 SetProcessDpiAwarenessContext,
             },
             Input::Ime::{
-                CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
+                CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
                 IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
                 ImmSetCompositionWindow,
             },
@@ -640,7 +640,9 @@ fn place_ime(hwnd: HWND) {
         }
         let composition = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x, y }, rcArea: RECT::default() };
         let _ = ImmSetCompositionWindow(himc, &composition);
-        let candidates = CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_CANDIDATEPOS, ptCurrentPos: POINT { x, y: y + height }, rcArea: RECT::default() };
+        // The line is kept clear, so a candidate window with no room below it opens above it, not over it.
+        let line = RECT { left: x, top: y, right: x + 1, bottom: y + height };
+        let candidates = CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_EXCLUDE, ptCurrentPos: POINT { x, y: y + height }, rcArea: line };
         let _ = ImmSetCandidateWindow(himc, &candidates);
         let _ = ImmReleaseContext(hwnd, himc);
     }

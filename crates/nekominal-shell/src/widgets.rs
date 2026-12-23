@@ -166,6 +166,13 @@ pub fn edit_scroll(caret: f32, room: f32) -> f32 {
     (caret + 4.0 - room).max(0.0)
 }
 
+/// Where the caret of the line is after `before` and what is being composed: its left, its top and its height.
+pub fn edit_caret(ui: &mut Ui, area: Rect, size: f32, before: &str, preedit: &str) -> (f32, f32, f32) {
+    let line = ui.line_height(size);
+    let width = ui.measure(before, size, false) + ui.measure(preedit, size, false);
+    (area.x - edit_scroll(width, area.w) + width + 1.0, area.y + (area.h - line) / 2.0, line)
+}
+
 /// Draws the line of text, `size` big, in `area` (clipped to it, centred in its height). The text scrolls so that the caret
 /// stays in view. Returns where the caret is: its left, its top and its height, which is where the input method puts its window.
 pub fn line_edit(ui: &mut Ui, g: &Glass, area: Rect, size: f32, edit: &LineEdit) -> (f32, f32, f32) {
@@ -200,7 +207,7 @@ pub fn line_edit(ui: &mut Ui, g: &Glass, area: Rect, size: f32, edit: &LineEdit)
     if composing > 0.0 {
         ui.fill(Rect::new(start + width, y + line - 1.0, composing, 1.0), col(g.accent));
     }
-    let caret = start + width + composing + 1.0;
+    let (caret, ..) = edit_caret(ui, area, size, before, edit.preedit);
     // The caret is a bar after the text; it blinks where the caller says (the settings page, on the window's blink timer).
     if edit.caret_on {
         ui.fill(Rect::new(caret, y, 1.5, line), col(g.text()));

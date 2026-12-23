@@ -238,24 +238,17 @@ impl App {
     pub(super) fn page_ime_anchor(&mut self) -> Option<(i32, i32, i32)> {
         let scale = self.scale;
         let page = self.page.as_ref()?;
-        let (scroll, editing, env_row) = (page.scroll, page.editing.as_ref().map(|(id, _)| *id), page.env_row);
+        let (scroll, editing, search) = (page.scroll, page.editing.is_some(), page.cursor);
         let frame = self.page_frame()?;
-        let wanted = editing.map_or(Part::Search, |id| match id {
-            profile_edit::ENV_KEY_ID => Part::EnvKey(env_row),
-            profile_edit::ENV_VALUE_ID => Part::EnvValue(env_row),
-            settings_page::SNIPPET_NAME_ID => Part::SnippetName(env_row),
-            settings_page::SNIPPET_INPUT_ID => Part::SnippetInput(env_row),
-            settings_page::LAYOUT_NAME_ID => Part::LayoutName(env_row),
-            settings_page::TRIGGER_NAME_ID => Part::TriggerName(env_row),
-            settings_page::TRIGGER_PATTERN_ID => Part::TriggerPattern(env_row),
-            settings_page::TRIGGER_PROGRAM_ID => Part::TriggerProgram(env_row),
-            settings_page::TRIGGER_TEXT_ID => Part::TriggerText(env_row),
-            _ => profile_edit::Field::from_id(id).map_or(Part::Field(id), Part::ProfileField),
-        });
-        let item = frame.items.iter().find(|item| item.part == Some(wanted))?;
-        let rect = frame.on_screen(item, scroll);
-        let left = rect.x + if editing.is_some() { 10.0 } else { 40.0 };
-        Some(((left * scale) as i32, ((rect.y + 4.0) * scale) as i32, ((rect.h - 8.0) * scale) as i32))
+        // With no field being edited what is typed goes to the search, which shows no caret until it holds something.
+        let (area, before) = frame.items.iter().find_map(|item| match &item.visual {
+            settings_page::Visual::Edit { text, cursor, .. } if cursor.is_some() || !editing => {
+                Some((frame.on_screen(item, scroll), textfield::prefix(text, cursor.unwrap_or(search).caret)))
+            }
+            _ => None,
+        })?;
+        let (x, y, height) = widgets::edit_caret(&mut self.ui, area, TEXT_SIZE, before, "");
+        Some(((x * scale) as i32, (y * scale) as i32, (height * scale) as i32))
     }
 }
 
