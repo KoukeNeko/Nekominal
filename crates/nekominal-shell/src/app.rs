@@ -984,7 +984,7 @@ impl App {
         if first_window {
             let profiles: Vec<(String, String, Option<std::path::PathBuf>)> =
                 app.profiles.iter().zip(&app.programs).map(|(p, program)| (p.id.clone(), p.name.clone(), program.clone())).collect();
-            if let Err(e) = crate::integration::set_jump_list(&profiles) {
+            if let Err(e) = crate::integration::start_jump_list(&profiles) {
                 util::log(&format!("jump list: {e}"));
             }
         }

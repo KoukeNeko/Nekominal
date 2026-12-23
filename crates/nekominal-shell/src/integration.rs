@@ -85,6 +85,31 @@ pub fn run_elevated(args: &str) -> Result<(), String> {
     if code > 32 { Ok(()) } else { Err(format!("ShellExecute returned {code}")) }
 }
 
+/// The argument that makes this program write the jump list and end: `--jump-list <profiles as JSON>`.
+const JUMP_LIST_FLAG: &str = "--jump-list";
+
+/// [`set_jump_list`] by a copy of this program that ends when it is done: the shell libraries it needs would stay loaded in
+/// this one, about 10 MB of its working set, for a list written once a start.
+pub fn start_jump_list(profiles: &[(String, String, Option<PathBuf>)]) -> Result<(), String> {
+    use crate::util::CommandQuiet;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let json = serde_json::to_string(profiles).map_err(|e| e.to_string())?;
+    std::process::Command::new(exe).args([JUMP_LIST_FLAG, &json]).quiet().spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Runs as the copy that writes the jump list. False when this process was not started as one.
+pub fn jump_list_main() -> bool {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some(JUMP_LIST_FLAG) {
+        return false;
+    }
+    let profiles = serde_json::from_str::<Vec<(String, String, Option<PathBuf>)>>(&args.next().unwrap_or_default());
+    if let Err(e) = profiles.map_err(|e| e.to_string()).and_then(|profiles| set_jump_list(&profiles)) {
+        crate::util::log(&format!("jump list: {e}"));
+    }
+    true
+}
+
 /// Fills the tasks of the jump list (the right-click menu of the taskbar button) with the profiles, up to as many as
 /// Windows shows: each starts a window with its profile.
 pub fn set_jump_list(profiles: &[(String, String, Option<PathBuf>)]) -> Result<(), String> {

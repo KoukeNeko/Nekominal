@@ -160,7 +160,7 @@ fn main() {
     // A copy of this program holding the tabs while Scoop updates the app (`hold`).
     // The elevated copy that gives a window the session of a pane that runs as administrator (`elevate`).
     #[cfg(windows)]
-    if elevate::helper_main() || hold::hold_main() {
+    if elevate::helper_main() || hold::hold_main() || integration::jump_list_main() {
         return;
     }
     // Claude Code's status line command and hooks are this program too: they hand the session over and are gone.

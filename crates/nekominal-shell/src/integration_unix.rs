@@ -36,6 +36,10 @@ pub fn run_elevated(_args: &str) -> Result<(), String> {
     Err("a window cannot be started as administrator here".into())
 }
 
+pub fn start_jump_list(_profiles: &[(String, String, Option<PathBuf>)]) -> Result<(), String> {
+    Ok(())
+}
+
 pub fn set_jump_list(_profiles: &[(String, String, Option<PathBuf>)]) -> Result<(), String> {
     Ok(())
 }
