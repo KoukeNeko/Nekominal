@@ -225,6 +225,11 @@ impl PaneRenderer {
         ((col as u32 * m.width) as f32, (row as u32 * m.height) as f32, m.width as f32, m.height as f32)
     }
 
+    /// How wide `text` is in the composition, in physical pixels.
+    pub fn preedit_width_px(&self, text: &str) -> f32 {
+        (r::preedit_columns(text) as u32 * self.renderer.metrics().width) as f32
+    }
+
     /// The hints on the screen as it is shown.
     pub fn hints(&self) -> Vec<crate::hints::Hint> {
         crate::hints::find(&self.snapshot)

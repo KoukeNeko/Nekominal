@@ -92,6 +92,8 @@ pub struct Page {
     /// The caret and the selection of the search line, and of the text field being edited.
     pub cursor: crate::textfield::Cursor,
     pub edit_cursor: crate::textfield::Cursor,
+    /// What the input method is composing in the line that has the keyboard.
+    pub preedit: String,
     /// The id of the profile whose editor the Profiles page shows instead of the list.
     pub profile: Option<String>,
     /// The variable of the profile's environment whose name or value is being edited, by its place in the list.

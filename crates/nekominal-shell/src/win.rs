@@ -21,11 +21,6 @@ use windows::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
                 SetProcessDpiAwarenessContext,
             },
-            Input::Ime::{
-                CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
-                IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
-                ImmSetCompositionWindow,
-            },
             Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC_EX, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::*,
         },
@@ -198,7 +193,7 @@ pub(crate) fn apps() -> Vec<(HWND, Rc<RefCell<App>>)> {
 }
 
 /// Runs `f` on the application unless it is not there yet or already busy (a message sent from inside a handler).
-fn with_app<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
+pub(crate) fn with_app<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
     let app = APPS.with(|apps| {
         let apps = apps.borrow();
         apps.get(&(hwnd.0 as isize)).cloned().or_else(|| {
@@ -615,38 +610,6 @@ fn edge_hit(hwnd: HWND, x: i32, y: i32) -> Option<u32> {
     .map(|code| code as u32)
 }
 
-/// The composition string of the input method (`what` is the preedit or the result), as text.
-fn composition_text(himc: HIMC, what: IME_COMPOSITION_STRING) -> String {
-    // SAFETY: the buffer is as long as the call says it needs.
-    unsafe {
-        let bytes = ImmGetCompositionStringW(himc, what, None, 0);
-        if bytes <= 0 {
-            return String::new();
-        }
-        let mut units = vec![0u16; bytes as usize / 2];
-        ImmGetCompositionStringW(himc, what, Some(units.as_mut_ptr().cast()), bytes as u32);
-        String::from_utf16_lossy(&units)
-    }
-}
-
-/// Puts the composition and candidate windows of the input method at the cursor cell of the pane.
-fn place_ime(hwnd: HWND) {
-    let Some((x, y, height)) = with_app(hwnd, |app| app.ime_anchor()).flatten() else { return };
-    // SAFETY: the context belongs to this window and is released below; the forms live through the calls.
-    unsafe {
-        let himc = ImmGetContext(hwnd);
-        if himc.is_invalid() {
-            return;
-        }
-        let composition = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x, y }, rcArea: RECT::default() };
-        let _ = ImmSetCompositionWindow(himc, &composition);
-        // The line is kept clear, so a candidate window with no room below it opens above it, not over it.
-        let line = RECT { left: x, top: y, right: x + 1, bottom: y + height };
-        let candidates = CANDIDATEFORM { dwIndex: 0, dwStyle: CFS_EXCLUDE, ptCurrentPos: POINT { x, y: y + height }, rcArea: line };
-        let _ = ImmSetCandidateWindow(himc, &candidates);
-        let _ = ImmReleaseContext(hwnd, himc);
-    }
-}
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         // The client area is the whole window except the frame the system draws left, right and below; the title
@@ -991,44 +954,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_app(hwnd, |app| app.on_wheel(p.x, p.y, delta, time));
             LRESULT(0)
         }
-        // On the settings page the system draws the composition, at the caret of the line being typed in, and what it
-        // finishes arrives as characters.
-        WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION if with_app(hwnd, |app| app.ime_in_page()).unwrap_or(false) => {
-            place_ime(hwnd);
-            // SAFETY: default handling.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-        // The input method composes into the terminal: its text is drawn inline at the cursor by the pane, so the
-        // system's own composition window stays hidden (these messages are not passed on), and the candidate window
-        // is placed under the cursor cell.
-        WM_IME_STARTCOMPOSITION => {
-            place_ime(hwnd);
-            LRESULT(0)
-        }
-        WM_IME_COMPOSITION => {
-            // SAFETY: the context belongs to this window and is released below.
-            unsafe {
-                let himc = ImmGetContext(hwnd);
-                if !himc.is_invalid() {
-                    let flags = lparam.0 as u32;
-                    if flags & GCS_RESULTSTR.0 != 0 {
-                        let text = composition_text(himc, GCS_RESULTSTR);
-                        with_app(hwnd, |app| app.on_ime_commit(&text));
-                    }
-                    if flags & GCS_COMPSTR.0 != 0 {
-                        let text = composition_text(himc, GCS_COMPSTR);
-                        with_app(hwnd, |app| app.on_ime_preedit((!text.is_empty()).then_some(text)));
-                    }
-                    let _ = ImmReleaseContext(hwnd, himc);
-                }
-            }
-            place_ime(hwnd);
-            LRESULT(0)
-        }
-        WM_IME_ENDCOMPOSITION => {
-            with_app(hwnd, |app| app.on_ime_preedit(None));
-            LRESULT(0)
-        }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             if msg == WM_SYSKEYDOWN && wparam.0 == 0x73 {
                 let dismissed = with_app(hwnd, |app| {
@@ -1146,6 +1071,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if last && let Ok(app) = app.try_borrow() {
                     app.save_session();
                 }
+                crate::tsf::detach(hwnd);
                 RETIRED.with(|apps| apps.borrow_mut().push(app));
                 if last { unsafe { PostQuitMessage(0) }; }
             }
@@ -1300,6 +1226,7 @@ fn create_window(shared_gpu: Option<crate::gpu::Gpu>, at: Option<(i32, i32)>, fi
         };
         set_backdrop(hwnd, app.backdrop(), app.dark());
         APPS.with(|apps| apps.borrow_mut().insert(hwnd.0 as isize, Rc::new(RefCell::new(app))));
+        crate::tsf::attach(hwnd);
         // The window of the session that was restored goes where it was.
         let placement = with_app(hwnd, |app| app.take_placement()).flatten();
         if let Some(placement) = placement {
@@ -1480,6 +1407,7 @@ pub fn run() -> Result<(), String> {
             ..Default::default()
         };
         RegisterClassW(&class);
+        crate::tsf::start();
         // Before the first window, whose panes get its variables; its file goes when this returns.
         let _api = crate::app::load_settings().0.api.enabled.then(crate::api::start);
         if !adopt_windows() {
@@ -1497,8 +1425,12 @@ pub fn run() -> Result<(), String> {
             }
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
+            if !matches!(message.message, WM_MOUSEMOVE | WM_NCMOUSEMOVE) {
+                crate::tsf::sync(message.message == WM_PAINT);
+            }
             reap_closed_windows();
         }
+        crate::tsf::stop();
         // PTY cleanup starts threads; release the app before Windows begins thread-local teardown.
         let apps = APPS.with(|apps| std::mem::take(&mut *apps.borrow_mut()));
         drop(apps);
