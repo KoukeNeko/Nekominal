@@ -70,4 +70,5 @@ pub mod sprites;
 
 pub use cell::*;
 pub use images::ImageView;
+pub use rows::preedit_columns;
 pub use renderer::{PaneDraw, PaneState, Renderer, RendererConfig, UpdateStats};

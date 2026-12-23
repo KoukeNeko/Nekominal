@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use accesskit_windows::{Adapter, QueuedEvents};
 #[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
+use crate::tsf::ImeEdit;
 use nekominal_input::{
     KeyEvent, KeyInput, Mods, MouseButton, PointerEvent, PointerGrid, PointerKind, Utf16Assembler, vk,
 };
@@ -92,6 +94,18 @@ struct Elevating {
     tab_uid: u64,
     pane: PaneId,
     session: String,
+}
+
+/// What an input method types into: nothing, the settings page (the field being edited, or the search), the query of a
+/// pop-up, or a pane (of the tab with this uid).
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImeTarget {
+    #[default]
+    Nothing,
+    Page(Option<&'static str>),
+    Popup,
+    Pane(u64, PaneId),
 }
 
 /// What the window does with the mouse capture after a button event.
@@ -2477,6 +2491,13 @@ impl App {
 
     /// The text being composed, drawn at the cursor; `None` when the composition ended.
     pub fn on_ime_preedit(&mut self, text: Option<String>) {
+        if self.ime_in_page() {
+            if let Some(page) = self.page.as_mut() {
+                page.preedit = text.unwrap_or_default();
+            }
+            self.page_redraw();
+            return;
+        }
         // Only a pop-up with a line to type in takes the composition; under a menu it stays the terminal's.
         if self.popup_keeps_owner_active() && let Some(popup) = self.popup.as_mut().filter(|popup| popup.query.is_some()) {
             popup.preedit = text.unwrap_or_default();
@@ -2491,9 +2512,12 @@ impl App {
 
     /// Text the input method finished: it goes to the program as typed.
     pub fn on_ime_commit(&mut self, text: &str) {
-        if self.popup_keeps_owner_active() && let Some(popup) = self.popup.as_mut().filter(|popup| popup.query.is_some()) {
-            popup.preedit.clear();
+        if self.popup_keeps_owner_active() && self.popup.as_ref().is_some_and(|popup| popup.query.is_some()) {
             for unit in text.encode_utf16() { self.popup_char(unit); }
+            return;
+        }
+        if self.ime_in_page() {
+            for unit in text.encode_utf16() { self.page_text(unit); }
             return;
         }
         for entry in self.typed_panes() {
@@ -2506,7 +2530,7 @@ impl App {
         if self.ime_in_page() {
             return self.page_ime_anchor();
         }
-        if let Some(popup) = self.popup.as_ref() {
+        if self.popup_keeps_owner_active() && let Some(popup) = self.popup.as_ref() {
             popup.query.as_ref()?;
             // The painted caret, in the coordinates of the window that owns the input method.
             let caret = ((popup.caret.0 * self.scale) as i32, (popup.caret.1 * self.scale) as i32);
@@ -2519,6 +2543,96 @@ impl App {
         let entry = self.focused()?;
         let (x, y, _, height) = entry.view.cursor_cell_px(&entry.pane.term);
         Some((entry.rect.x + x as i32, entry.rect.y + y as i32, height as i32))
+    }
+
+    /// What the input method types into.
+    #[cfg(windows)]
+    pub fn ime_target(&self) -> ImeTarget {
+        if self.ime_in_page() {
+            return ImeTarget::Page(self.page.as_ref().and_then(|page| page.editing.as_ref()).map(|(id, _)| *id));
+        }
+        if self.popup_keeps_owner_active() && self.popup.as_ref().is_some_and(|popup| popup.query.is_some()) {
+            return ImeTarget::Popup;
+        }
+        self.tab().and_then(|tab| Some(ImeTarget::Pane(tab.uid, tab.focused_entry()?.id))).unwrap_or_default()
+    }
+
+    /// The text before the caret of what the input method types into. A selection hides it: a Backspace would take the
+    /// selection, not the character before it.
+    #[cfg(windows)]
+    pub fn ime_text(&self) -> String {
+        let field = |text: &str, cursor: &textfield::Cursor| if cursor.selection().is_some() { String::new() } else { textfield::prefix(text, cursor.caret).to_owned() };
+        match self.ime_target() {
+            ImeTarget::Nothing => String::new(),
+            ImeTarget::Page(_) => self.page.as_ref().map(|page| match &page.editing {
+                Some((_, text)) => field(text, &page.edit_cursor),
+                None => field(&page.query, &page.cursor),
+            }).unwrap_or_default(),
+            ImeTarget::Popup => self.popup.as_ref().and_then(|popup| Some(field(popup.query.as_ref()?, &popup.cursor))).unwrap_or_default(),
+            ImeTarget::Pane(..) => self.focused().map(|entry| entry.pane.term.lock().text_before_cursor(256)).unwrap_or_default(),
+        }
+    }
+
+    /// What the input method did to the text before the caret of `target`.
+    #[cfg(windows)]
+    pub fn ime_edits(&mut self, target: ImeTarget, edits: Vec<ImeEdit>) {
+        let backspace = |entry: &PaneEntry, times: usize| {
+            for _ in 0..times {
+                entry.pane.send_key(&KeyInput::new(nekominal_input::Key::Backspace));
+                entry.pane.send_key(&KeyInput::new(nekominal_input::Key::Backspace).with_event(KeyEvent::Release));
+            }
+        };
+        if target != self.ime_target() {
+            // The keyboard went elsewhere while it was composed: the pane still gets it, a line that was left does not.
+            if let ImeTarget::Pane(uid, id) = target
+                && let Some(entry) = self.tabs.iter_mut().find(|tab| tab.uid == uid).and_then(|tab| tab.entry_mut(id))
+            {
+                for edit in edits {
+                    match edit {
+                        ImeEdit::Erase(times) => backspace(entry, times),
+                        ImeEdit::Commit(text) => entry.pane.send_text(&text),
+                        ImeEdit::Preedit(text) => entry.view.set_preedit((!text.is_empty()).then_some(text)),
+                    }
+                }
+            }
+            if let Some(page) = self.page.as_mut() {
+                page.preedit.clear();
+            }
+            self.redraw();
+            return;
+        }
+        for edit in edits {
+            match (edit, target) {
+                (ImeEdit::Erase(times), ImeTarget::Pane(..)) => self.typed_panes().into_iter().for_each(|entry| backspace(entry, times)),
+                (ImeEdit::Erase(times), ImeTarget::Popup) => (0..times).for_each(|_| self.popup_char(0x08)),
+                (ImeEdit::Erase(times), ImeTarget::Page(_)) => (0..times).for_each(|_| self.page_text(0x08)),
+                (ImeEdit::Erase(_), ImeTarget::Nothing) => {}
+                (ImeEdit::Commit(text), _) => self.on_ime_commit(&text),
+                (ImeEdit::Preedit(text), _) => self.on_ime_preedit((!text.is_empty()).then_some(text)),
+            }
+        }
+    }
+
+    /// Where what is composed starts in the window, in pixels: left, top and height.
+    #[cfg(windows)]
+    pub fn ime_origin(&mut self) -> Option<(i32, i32, i32)> {
+        let (x, y, height) = self.ime_anchor()?;
+        // The caret of a line is after the composition, the cursor of a terminal before it.
+        let composed = match self.ime_target() {
+            ImeTarget::Page(_) => self.page.as_ref()?.preedit.clone(),
+            ImeTarget::Popup => self.popup.as_ref()?.preedit.clone(),
+            _ => String::new(),
+        };
+        Some((x - self.ime_width(&composed), y, height))
+    }
+
+    /// How wide `text` is where the input method types, in pixels.
+    #[cfg(windows)]
+    pub fn ime_width(&mut self, text: &str) -> i32 {
+        match self.ime_target() {
+            ImeTarget::Pane(..) => self.focused().map_or(0, |entry| entry.view.preedit_width_px(text) as i32),
+            _ => (self.ui.measure(text, TEXT_SIZE, false) * self.scale) as i32,
+        }
     }
 
     // --- clipboard ----------------------------------------------------------------------------------------------
@@ -3418,6 +3532,8 @@ impl App {
         let Some(frame) = self.page_frame() else { return };
         let Some(page) = self.page.as_ref() else { return };
         let scroll = page.scroll;
+        // What is composed with no field being edited goes to the search, which then has a caret.
+        let (preedit, search) = (page.preedit.clone(), (page.editing.is_none() && !page.preedit.is_empty()).then_some(page.cursor));
         let g = self.glass;
         let accent = col(g.accent);
         let area = self.page_area();
@@ -3525,7 +3641,7 @@ impl App {
                     }
                 }
                 settings_page::Visual::Edit { text, cursor, placeholder } => {
-                    widgets::line_edit(&mut self.ui, &g, rect, TEXT_SIZE, &widgets::LineEdit { text, cursor: *cursor, preedit: "", placeholder, caret_on: blink_on });
+                    widgets::line_edit(&mut self.ui, &g, rect, TEXT_SIZE, &widgets::LineEdit { text, cursor: cursor.or(search), preedit: &preedit, placeholder, caret_on: blink_on });
                 }
                 settings_page::Visual::Layout { layout, style, selected, hover } => {
                     let border = if *selected { (accent, 2.0) } else if *hover { (col(g.text_secondary()), 1.0) } else { (col(g.divider()), 1.0) };

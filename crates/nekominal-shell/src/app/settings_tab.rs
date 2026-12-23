@@ -112,7 +112,7 @@ impl App {
         self.page.is_some() && self.tab().is_some_and(|tab| tab.settings)
     }
 
-    /// The input method composes into a line of the page: the system draws the composition, under the caret of the line.
+    /// The input method composes into a line of the page.
     pub fn ime_in_page(&self) -> bool {
         self.page_shown() && !self.popup_keeps_owner_active()
     }
@@ -238,7 +238,7 @@ impl App {
     pub(super) fn page_ime_anchor(&mut self) -> Option<(i32, i32, i32)> {
         let scale = self.scale;
         let page = self.page.as_ref()?;
-        let (scroll, editing, search) = (page.scroll, page.editing.is_some(), page.cursor);
+        let (scroll, editing, search, preedit) = (page.scroll, page.editing.is_some(), page.cursor, page.preedit.clone());
         let frame = self.page_frame()?;
         // With no field being edited what is typed goes to the search, which shows no caret until it holds something.
         let (area, before) = frame.items.iter().find_map(|item| match &item.visual {
@@ -247,7 +247,7 @@ impl App {
             }
             _ => None,
         })?;
-        let (x, y, height) = widgets::edit_caret(&mut self.ui, area, TEXT_SIZE, before, "");
+        let (x, y, height) = widgets::edit_caret(&mut self.ui, area, TEXT_SIZE, before, &preedit);
         Some(((x * scale) as i32, (y * scale) as i32, (height * scale) as i32))
     }
 }

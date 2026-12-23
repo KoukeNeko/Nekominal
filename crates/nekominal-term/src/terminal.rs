@@ -1658,6 +1658,25 @@ impl TerminalCore {
         (point.line.0 as usize, point.column.0)
     }
 
+    /// The text of the line before the cursor, `limit` cells of it at most, with its blanks. Rows the line wrapped over are
+    /// one text.
+    pub fn text_before_cursor(&self, limit: usize) -> String {
+        let grid = self.term.grid();
+        let mut line = grid.cursor.point.line;
+        let mut end = grid.cursor.point.column.0 + usize::from(grid.cursor.input_needs_wrap);
+        let mut cells = Vec::new();
+        loop {
+            cells.extend((0..end).rev().map(|column| &grid[line][Column(column)]).filter(|cell| !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)));
+            line -= 1;
+            if cells.len() >= limit || line < self.term.topmost_line() || !grid[line][self.term.last_column()].flags.contains(Flags::WRAPLINE) {
+                break;
+            }
+            end = self.term.columns();
+        }
+        cells.truncate(limit);
+        cells.iter().rev().flat_map(|cell| std::iter::once(cell.c).chain(cell.zerowidth().unwrap_or_default().iter().copied())).collect()
+    }
+
     pub fn columns(&self) -> usize {
         self.term.columns()
     }

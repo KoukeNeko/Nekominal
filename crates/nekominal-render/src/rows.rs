@@ -737,6 +737,11 @@ fn merge_adjacent(v: &mut Vec<RectInstance>) {
     *v = out;
 }
 
+/// How many columns `text` takes in the composition drawn at the cursor.
+pub fn preedit_columns(text: &str) -> usize {
+    text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
+}
+
 fn apply_preedit(cells: &[Cell], col: usize, text: &str, theme: &Theme) -> Vec<Cell> {
     let mut row = cells.to_vec();
     let mut c = col;

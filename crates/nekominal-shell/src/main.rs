@@ -70,6 +70,8 @@ mod textfield;
 #[cfg_attr(unix, path = "toast_unix.rs")]
 mod toast;
 mod triggers;
+#[cfg(windows)]
+mod tsf;
 mod update;
 mod welcome;
 mod widgets;

@@ -45,6 +45,23 @@ fn rgb(hex: u32) -> Rgb {
     Rgb { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8 }
 }
 
+#[test]
+fn the_text_before_the_cursor_keeps_its_blanks_and_goes_back_over_a_wrap() {
+    let mut core = core(10, 3);
+    assert_eq!(core.text_before_cursor(64), "");
+    feed(&mut core, "PS> \x1b[Ktail\x1b[4D");
+    assert_eq!(core.text_before_cursor(64), "PS> ", "neither the blank before the cursor nor the text after it");
+    feed(&mut core, "你ji3");
+    assert_eq!(core.text_before_cursor(64), "PS> 你ji3");
+    assert_eq!(core.text_before_cursor(3), "ji3");
+    feed(&mut core, "x");
+    assert_eq!(core.text_before_cursor(64), "PS> 你ji3x", "the last column, before the wrap");
+    feed(&mut core, "好e\u{301}");
+    assert_eq!(core.text_before_cursor(64), "PS> 你ji3x好e\u{301}");
+    feed(&mut core, "\r\nab");
+    assert_eq!(core.text_before_cursor(64), "ab", "another line is not the same text");
+}
+
 // --- colours and attributes -------------------------------------------------------------------
 
 // The snapshot carries colours as the program set them and flags unapplied; the renderer's `Theme` is the
