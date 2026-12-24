@@ -59,6 +59,7 @@ mod push;
 mod ports;
 mod preview;
 mod remove_dialog;
+mod scrollbar;
 mod search_tabs;
 mod settings_page;
 mod spend;

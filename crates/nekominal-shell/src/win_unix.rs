@@ -535,6 +535,11 @@ fn edge_at(window: &Window, (x, y): (i32, i32)) -> Option<ResizeDirection> {
     })
 }
 
+/// The knob of a scrollbar at the side of the window is there: it goes before the border, which would cover most of it.
+fn on_scroll_knob(hwnd: Hwnd, (x, y): (i32, i32)) -> bool {
+    with_app(hwnd, |app| app.scroll_knob_at(x, y)).unwrap_or(false)
+}
+
 fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
     match direction {
         ResizeDirection::North | ResizeDirection::South => CursorIcon::NsResize,
@@ -762,7 +767,7 @@ impl Shell {
             return;
         }
         // The border: a resize cursor, and no mouse move for the application.
-        if !captured && let Some(edge) = edge_at(&window, at) {
+        if !captured && let Some(edge) = edge_at(&window, at).filter(|_| !on_scroll_knob(hwnd, at)) {
             window.set_cursor(resize_cursor(edge));
             return;
         }
@@ -796,7 +801,7 @@ impl Shell {
         }
         if button == winit::event::MouseButton::Left {
             // A press on the border resizes.
-            if down && !with_app(hwnd, |app| app.is_fullscreen()).unwrap_or(false) && let Some(edge) = edge_at(&window, at) {
+            if down && !with_app(hwnd, |app| app.is_fullscreen()).unwrap_or(false) && let Some(edge) = edge_at(&window, at).filter(|_| !on_scroll_knob(hwnd, at)) {
                 let _ = window.drag_resize_window(edge);
                 return;
             }

@@ -1,4 +1,4 @@
-// Solid rectangles: cell backgrounds, decorations, cursor shapes, scrollbar.
+// Solid rectangles: cell backgrounds, decorations, cursor shapes.
 // One instance = one rect in pane pixel space (origin top-left, y down). The WGSL twin of rect.hlsl.
 
 struct Uniforms {

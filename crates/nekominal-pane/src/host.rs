@@ -17,6 +17,7 @@ use std::{
         mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel},
     },
     thread,
+    time::Instant,
 };
 
 use nekominal_input::{
@@ -27,7 +28,10 @@ use nekominal_pty::{
     conpty::{SpawnConfig, WidthModel},
     session::{Event, Session, Sessions, Sink},
 };
-use crate::pointer::{Pointer, PointerEffects};
+use crate::{
+    pointer::{Pointer, PointerEffects},
+    scroller::{Look, Place},
+};
 use nekominal_term::{
     ClipboardFormatter, ClipboardKind, CoreConfig, CoreEvent, Link, TerminalCore,
     agent_status::{AgentRecord, AgentState, Report},
@@ -516,14 +520,26 @@ impl Pane {
         self.pointer(&PointerEvent::new(PointerKind::Cancel, 0.0, 0.0), grid)
     }
 
-    /// The find bar has matches in this pane or not: the scrollbar shows with them, and can be dragged, at the bottom too.
-    pub fn set_finding(&self, finding: bool) {
-        self.pointer.borrow_mut().set_finding(finding);
+    /// Puts the scrollbar in `place` and says how it looks at `now`; none while it is hidden.
+    pub fn scrollbar(&self, place: Place, now: Instant) -> Option<Look> {
+        let scroller = &mut self.pointer.borrow_mut().scroller;
+        scroller.place(place);
+        scroller.look(&self.term.lock(), now)
     }
 
-    /// The left button holds the thumb of the scrollbar: it is drawn lit.
-    pub fn holds_thumb(&self) -> bool {
-        self.pointer.borrow().holds_thumb()
+    /// The pointer is over the pane, `x` pixels from its left, or not over it. True when the scrollbar looks different for it.
+    pub fn hover_scrollbar(&self, x: Option<f32>) -> bool {
+        self.pointer.borrow_mut().scroller.hover(x)
+    }
+
+    /// The scrollbar, not the text, is `x` pixels from the left of the pane.
+    pub fn scrollbar_at(&self, x: f32) -> bool {
+        self.pointer.borrow().scroller.takes(x)
+    }
+
+    /// The knob of the scrollbar is at this point (pixels of the pane).
+    pub fn scroll_knob_at(&self, x: f32, y: f32) -> bool {
+        self.pointer.borrow().scroller.on_knob(&self.term.lock(), x, y)
     }
 
     /// One step of the scrolling a drag held outside the grid asks for. True when the view moved.

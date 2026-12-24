@@ -12,7 +12,7 @@ use crate::{
     keymap::Keymap,
     settings::{
         BLINK_RATE_RANGE, Backdrop, BellSound, CursorStyle, FONT_SIZE_RANGE, LONG_COMMAND_RANGE, Language, NoAgent, TabLayout, TabStyle,OPACITY_RANGE, Osc52Policy, PREVIEW_SIZE_RANGE, PushEvent, PushKind,
-        PushWhen, RightClick, Settings, TabTitle, check_push_url, split_font_families,
+        PushWhen, RightClick, Scrollbar, Settings, TabTitle, check_push_url, split_font_families,
     },
     strings::{Lang, Text},
     themes,
@@ -229,6 +229,7 @@ const BACKDROPS: [Text; 4] = [Text::BackdropAcrylic, Text::BackdropMica, Text::B
 #[cfg(unix)]
 const BACKDROPS: [Text; 2] = [Text::BackdropAcrylic, Text::BackdropNone];
 const CURSOR_STYLES: [Text; 3] = [Text::CursorBlock, Text::CursorBar, Text::CursorUnderline];
+const SCROLLBARS: [Text; 3] = [Text::CommonAuto, Text::ScrollbarScrolling, Text::BellSoundAlways];
 const RIGHT_CLICKS: [Text; 2] = [Text::RightClickSmart, Text::RightClickMenu];
 const BELL_SOUNDS: [Text; 3] = [Text::BackdropNone, Text::BellSoundBackground, Text::BellSoundAlways];
 const OSC52_POLICIES: [Text; 3] = [Text::ToggleOff, Text::Osc52Write, Text::Osc52ReadWrite];
@@ -388,6 +389,18 @@ pub const TABLE: &[Descriptor] = &[
     },
     // Terminal
     count!("scrollback", Terminal, SettingsScrollback, SCROLLBACK, scrollback),
+    Descriptor {
+        id: "scrollbar",
+        section: Section::Terminal,
+        label: Text::SettingsScrollbar,
+        control: Control::Choice(&SCROLLBARS),
+        get: |s| choice(&Scrollbar::ALL, s.scrollbar),
+        set: |s, v| {
+            if let Some(mode) = chosen(&Scrollbar::ALL, v) {
+                s.scrollbar = mode;
+            }
+        },
+    },
     toggle!("copyOnSelect", Terminal, SettingsCopyOnSelect, copy_on_select),
     toggle!("stickyHeader", Terminal, SettingsStickyHeader, sticky_header),
     Descriptor {
@@ -618,7 +631,7 @@ pub fn heading_before(id: &str) -> Option<Text> {
 }
 
 /// What a row is for, in smaller words under its label, for the rows whose label alone does not say.
-const NOTES: &[(&str, Text)] = &[("tabs.style", Text::NoteTabStyle), ("font.ligatures", Text::NoteLigatures),("notifications.push.url", Text::NotePushUrl), ("notifications.push.token", Text::NotePushToken)];
+const NOTES: &[(&str, Text)] = &[("tabs.style", Text::NoteTabStyle), ("font.ligatures", Text::NoteLigatures), ("scrollbar", Text::NoteScrollbar), ("notifications.push.url", Text::NotePushUrl), ("notifications.push.token", Text::NotePushToken)];
 
 /// The note under the label of the row with this id, if it has one.
 pub fn note_of(id: &str) -> Option<Text> {
@@ -841,6 +854,7 @@ mod tests {
         };
         assert_eq!(options("appearance.backdrop"), Backdrop::ALL.map(Backdrop::text));
         assert_eq!(options("cursor.style"), CursorStyle::ALL.map(CursorStyle::text));
+        assert_eq!(options("scrollbar"), Scrollbar::ALL.map(Scrollbar::text));
         assert_eq!(options("rightClick"), RightClick::ALL.map(RightClick::text));
         assert_eq!(options("bell.sound"), BellSound::ALL.map(BellSound::text));
         assert_eq!(options("osc52"), Osc52Policy::ALL.map(Osc52Policy::text));

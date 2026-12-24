@@ -153,7 +153,7 @@ pub struct UpdateStats {
     pub overlay_instances: u32,
     pub uploaded_bytes: usize,
     pub atlas_restarts: u32,
-    /// The overlay rectangles (cursor shapes, scrollbar) differ from the previous update, including the case
+    /// The overlay rectangles (cursor shapes, the line of the pinned header) differ from the previous update, including the case
     /// where they all disappeared.
     pub overlay_changed: bool,
 }

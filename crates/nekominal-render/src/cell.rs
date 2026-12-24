@@ -175,8 +175,8 @@ pub struct Theme {
     pub search_current_fg: Rgb,
     pub preedit_bg: Rgb,
     pub link_underline: Rgb,
-    pub scrollbar_thumb: Rgb,
-    pub scrollbar_track_alpha: u8,
+    /// The line under the prompt pinned over the top row.
+    pub header_line: Rgb,
     pub ansi: [Rgb; 16],
     /// OSC 4 overrides for the palette slots 16..=255 (index = slot - 16). Slots 0..=15 live in `ansi`.
     pub indexed_overrides: [Option<Rgb>; 240],
@@ -246,8 +246,7 @@ impl Theme {
             search_current_fg: readable_on(search_current_bg, &text),
             preedit_bg: lerp(background, foreground, 0.16),
             link_underline: ansi[12],
-            scrollbar_thumb: lerp(background, foreground, 0.74),
-            scrollbar_track_alpha: 0x20,
+            header_line: lerp(background, foreground, 0.74),
             ansi,
             indexed_overrides: [None; 240],
             bold_is_bright: true,
@@ -362,31 +361,6 @@ pub struct Preedit {
     pub text: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Scrollbar {
-    /// Thumb top/height as fractions of the track (0..=1).
-    pub top: f32,
-    pub height: f32,
-    pub hovered: bool,
-}
-
-/// What a mark on the scrollbar stands for: a prompt the shell marked, a match of the find bar, the match it is on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MarkKind {
-    Prompt,
-    /// A command that ended with a failure: where its output starts.
-    Failed,
-    Match,
-    CurrentMatch,
-}
-
-/// A mark on the track of the scrollbar, `at` that fraction (0..=1) of the whole buffer from its top.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct ScrollMark {
-    pub at: f32,
-    pub kind: MarkKind,
-}
-
 pub struct GridView<'a> {
     pub cols: usize,
     pub rows: usize,
@@ -398,9 +372,6 @@ pub struct GridView<'a> {
     /// The cells of the link under the pointer, one span per row it covers (a link that wraps covers several).
     pub hover_link: &'a [RowSpan],
     pub preedit: Option<&'a Preedit>,
-    pub scrollbar: Option<Scrollbar>,
-    /// Marks on the track of the scrollbar; drawn only with it.
-    pub marks: &'a [ScrollMark],
     /// The top row is a header pinned over the grid (sticky scroll): a thin line along its bottom edge parts it from
     /// the rows under it.
     pub sticky_header: bool,
@@ -419,8 +390,6 @@ impl<'a> GridView<'a> {
             highlights: &[],
             hover_link: &[],
             preedit: None,
-            scrollbar: None,
-            marks: &[],
             sticky_header: false,
             images: &[],
         }

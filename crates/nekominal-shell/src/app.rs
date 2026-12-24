@@ -31,7 +31,7 @@ use nekominal_model::{
     store,
     themes,
 };
-use nekominal_pane::{Pane, PaneRenderer, UiEvent, view as pane_view};
+use nekominal_pane::{Pane, PaneRenderer, UiEvent, scroller, view as pane_view};
 use nekominal_term::SearchMatch;
 use nekominal_pty::conpty::{SpawnConfig, WidthModel};
 use nekominal_render as r;
@@ -497,6 +497,8 @@ pub struct App {
     /// effects" says, which Remote Desktop turns off: a still spinner reads as a tab that stopped.
     animating: bool,
     marks_epoch: Instant,
+    /// A mouse is connected, as the last tick of the jobs found: what the automatic scrollbars go by.
+    mouse: bool,
     /// Where the window was last, on the screen: a move takes the pop-up along by the difference.
     origin: Option<(i32, i32)>,
     /// The line of the open palette is the new name of the tab with this uid, not a search of the commands.
@@ -926,6 +928,7 @@ impl App {
             welcome: None,
             animating: false,
             marks_epoch: Instant::now(),
+            mouse: crate::scrollbar::mouse_connected(),
             origin: None,
             renaming: None,
             entry: None,
@@ -1269,7 +1272,7 @@ impl App {
         let (cols, rows) = match &start {
             #[cfg(windows)]
             Start::HandedOver(state, _) | Start::Elevated(state, _) => (usize::from(state.cols), usize::from(state.rows)),
-            Start::Fresh(_) => view.grid_for(size_px),
+            Start::Fresh(_) => view.grid_for(self.text_size(size_px)),
         };
         let target = Arc::new(WakeTarget { hwnd: AtomicIsize::new(win::id(self.hwnd)), pending: AtomicBool::new(false) });
         let reader_target = target.clone();
@@ -1698,6 +1701,27 @@ impl App {
         }
     }
 
+    /// The scrollbars have a gutter of their own beside the text.
+    fn scrollbar_gutter(&self) -> bool {
+        crate::scrollbar::has_gutter(self.settings.scrollbar, self.mouse)
+    }
+
+    /// The knob of a scrollbar is at this point of the window.
+    #[cfg(unix)]
+    pub fn scroll_knob_at(&self, x: i32, y: i32) -> bool {
+        let Some(tab) = self.tab().filter(|_| !self.page_shown()) else { return false };
+        tab.shown().into_iter().filter_map(|id| tab.entry(id)).any(|entry| {
+            let (x, y) = (x - entry.rect.x, y - entry.rect.y);
+            x < entry.rect.w && entry.pane.scroll_knob_at(x as f32, y as f32)
+        })
+    }
+
+    /// What a pane of `size` pixels leaves for its text beside the gutter of the scrollbar.
+    fn text_size(&self, size: (u32, u32)) -> (u32, u32) {
+        let gutter = if self.scrollbar_gutter() { crate::scrollbar::gutter_px(self.scale) } else { 0 };
+        (size.0.saturating_sub(gutter).max(1), size.1)
+    }
+
     /// Chips, panes and the cells each shown pane has.
     fn relayout(&mut self) {
         self.read_tab_states();
@@ -1708,8 +1732,9 @@ impl App {
         let Some(tab) = self.tabs.get_mut(self.selected) else { return };
         tab.place(area, divider);
         for id in tab.shown() {
-            let Some(entry) = tab.entry_mut(id) else { continue };
-            let (cols, rows) = entry.view.grid_for((entry.rect.w.max(1) as u32, entry.rect.h.max(1) as u32));
+            let Some(size) = self.tabs[self.selected].entry(id).map(|entry| self.text_size((entry.rect.w.max(1) as u32, entry.rect.h.max(1) as u32))) else { continue };
+            let Some(entry) = self.tabs[self.selected].entry_mut(id) else { continue };
+            let (cols, rows) = entry.view.grid_for(size);
             if (cols as u16, rows as u16) != entry.grid {
                 entry.grid = (cols as u16, rows as u16);
                 if let Err(e) = entry.pane.resize(cols as u16, rows as u16) {
@@ -2035,7 +2060,7 @@ impl App {
         let entry = self.tab()?.entry(id)?;
         let grid = Self::pointer_grid(entry);
         let (px, py) = ((x - entry.rect.x) as f32, (y - entry.rect.y) as f32);
-        let inside = px >= 0.0 && py >= 0.0 && px < grid.cell_width * f32::from(grid.columns) && py < grid.cell_height * f32::from(grid.rows);
+        let inside = !entry.pane.scrollbar_at(px) && px >= 0.0 && py >= 0.0 && px < grid.cell_width * f32::from(grid.columns) && py < grid.cell_height * f32::from(grid.rows);
         let (col, row) = inside.then(|| nekominal_input::cell_at(px, py, &grid))?;
         entry.pane.link_at(usize::from(row), usize::from(col))
     }
@@ -2069,8 +2094,14 @@ impl App {
         }
     }
 
-    /// Underlines the link under the pointer (and asks for the hand cursor); removes both when there is none.
+    /// Underlines the link under the pointer (and asks for the hand cursor); removes both when there is none. Lights the
+    /// scrollbar under it likewise.
     fn refresh_hover_link(&mut self, x: i32, y: i32, over: Option<PaneId>) {
+        // The scrollbars go by the same: the pane the pointer is over, with no button held.
+        let lit = self.tab().is_some_and(|tab| tab.panes.iter().fold(false, |lit, entry| entry.pane.hover_scrollbar((over == Some(entry.id)).then_some((x - entry.rect.x) as f32)) | lit));
+        if lit {
+            self.redraw();
+        }
         let link = over.and_then(|id| self.link_at_point(id, x, y).map(|link| (id, link)));
         let hand = link.is_some();
         let spans: Vec<r::RowSpan> = link
@@ -2386,6 +2417,13 @@ impl App {
     pub fn on_job_tick(&mut self) {
         self.auto_update_check();
         self.regrow();
+        if self.settings.scrollbar == settings::Scrollbar::Auto {
+            let mouse = crate::scrollbar::mouse_connected();
+            if std::mem::replace(&mut self.mouse, mouse) != mouse {
+                self.relayout();
+                self.redraw();
+            }
+        }
         let mut changed = false;
         // One snapshot of the processes of the system for every tab, and not at every tick: it costs the kernel some
         // milliseconds for a system of hundreds of processes, nearly all of a window's time at rest. It is taken again
@@ -3379,8 +3417,7 @@ impl App {
         };
 
         let highlights = self.find_highlights();
-        // Every match of the find bar is a mark on the scrollbar of the pane it searches, the one it is on marked.
-        let find_lines: Vec<(i32, bool)> = self.find.as_ref().map(|find| find.matches.iter().enumerate().map(|(i, found)| (found.start.0, i == find.current)).collect()).unwrap_or_default();
+
         let blinking = self.blink_wanted();
         if !blinking {
             self.blink_on = true;
@@ -3392,10 +3429,6 @@ impl App {
             for id in tab.shown() {
                 let Some(entry) = tab.entry_mut(id) else { continue };
                 entry.view.set_highlights(if id == focused { highlights.clone() } else { Vec::new() });
-                entry.view.set_find_lines(if id == focused { find_lines.clone() } else { Vec::new() });
-                // The scrollbar the find bar shows can be dragged as the one of a scrolled view.
-                entry.pane.set_finding(id == focused && !find_lines.is_empty());
-                entry.view.set_thumb_lit(entry.pane.holds_thumb());
                 entry.view.set_cursor_visible(id != focused || cursor_on);
                 entry.view.prepare(&entry.pane.term);
                 let rect = [entry.rect.x.max(0) as u32, entry.rect.y.max(0) as u32, entry.rect.w.max(1) as u32, entry.rect.h.max(1) as u32];
@@ -3412,6 +3445,7 @@ impl App {
         self.animating = false;
         self.row_tip = None;
         let sliding = self.advance_chips();
+        let fading = self.paint_scrollbars();
         self.read_tab_states();
         // Under the chrome: what the sidebar shows beside its rows (the tip of a row) goes over the page.
         if self.page_shown() {
@@ -3434,7 +3468,25 @@ impl App {
         if !self.panels_failed {
             self.paint_panel_layer();
         }
-        sliding || relaid
+        sliding || relaid || fading
+    }
+
+    /// Draws the scrollbars over the panes just drawn. True when one fades or widens: another frame is due at once.
+    fn paint_scrollbars(&mut self) -> bool {
+        if self.page_shown() {
+            return false;
+        }
+        let legacy = self.scrollbar_gutter();
+        let mut fading = false;
+        let Some(tab) = self.tabs.get(self.selected) else { return false };
+        for entry in tab.shown().into_iter().filter_map(|id| tab.entry(id)) {
+            let place = scroller::Place { legacy, size: (entry.rect.w as f32, entry.rect.h as f32), scale: self.scale };
+            let Some(look) = entry.pane.scrollbar(place, Instant::now()) else { continue };
+            crate::scrollbar::draw(&mut self.ui, entry.rect, self.scale, &look, &entry.view.shown_theme());
+            fading |= look.next == scroller::Next::Now;
+            self.animating |= look.next == scroller::Next::Later;
+        }
+        fading
     }
 
     /// The floating panels, each telling where it is in `panel_shapes`; they also leave where they are for the hit tests.
@@ -5421,7 +5473,7 @@ impl App {
         if self.settings.theme != before.theme || self.settings.schemes != before.schemes || self.settings.appearance != before.appearance {
             self.apply_look();
         }
-        if self.settings.tabs != before.tabs {
+        if self.settings.tabs != before.tabs || self.settings.scrollbar != before.scrollbar {
             self.relayout();
         }
         if self.settings.explorer_menu != before.explorer_menu {

@@ -554,6 +554,7 @@ pub struct TerminalCore {
     events: Vec<CoreEvent>,
     config: CoreConfig,
     dirty: bool,
+    scrolls: u32,
     /// Lines the scrollback may hold (`scrollback_limit`). alacritty's own limit is this plus
     /// `HISTORY_SLACK`, so lines are only ever dropped by `enforce_scrollback`, which counts them.
     history_cap: usize,
@@ -679,6 +680,7 @@ impl TerminalCore {
             events: Vec::new(),
             config,
             dirty: true,
+            scrolls: 0,
             history_cap,
             history_limit: history_cap + HISTORY_SLACK,
             line_base: 0,
@@ -1096,16 +1098,6 @@ impl TerminalCore {
                 };
                 (last >= first).then_some(CommandOutput { first, last, exit: output.exit, running: output.end.is_none() })
             })
-            .collect()
-    }
-
-    /// Where each command that failed (a non-zero exit code) started its output, whether it wrote anything or not:
-    /// the marks of the scrollbar.
-    pub fn failed_command_lines(&self) -> Vec<i32> {
-        self.outputs
-            .iter()
-            .filter(|output| output.exit.is_some_and(|code| code != 0))
-            .filter_map(|output| self.line_of(output.start))
             .collect()
     }
 
@@ -1571,7 +1563,13 @@ impl TerminalCore {
         self.take_events();
     }
 
+    /// How often the view was scrolled: output moves the lines without it, so a change says the user scrolled.
+    pub fn scrolls(&self) -> u32 {
+        self.scrolls
+    }
+
     pub fn scroll_display(&mut self, scroll: Scroll) {
+        self.scrolls = self.scrolls.wrapping_add(1);
         self.term.scroll_display(scroll);
         self.pump();
         self.dirty = true;

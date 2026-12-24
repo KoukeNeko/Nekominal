@@ -441,6 +441,9 @@ texts! {
     ProfileAddVariable "profile.addVariable";
     ProfileValue "profile.value";
     ProfileBrowse "profile.browse";
+    SettingsScrollbar "settings.scrollbar";
+    NoteScrollbar "settings.scrollbarNote";
+    ScrollbarScrolling "scrollbar.scrolling";
     SettingsCopyOnSelect "settings.copyOnSelect";
     SettingsStickyHeader "settings.stickyHeader";
     SettingsRightClick "settings.rightClick";

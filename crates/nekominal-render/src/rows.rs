@@ -1,5 +1,5 @@
 //! Pane update: damage detection per row, row instance building, glyph/cluster
-//! resolution, overlays (cursor, scrollbar).
+//! resolution, overlays (cursor, pinned header).
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -772,7 +772,7 @@ fn apply_preedit(cells: &[Cell], col: usize, text: &str, theme: &Theme) -> Vec<C
 }
 
 /// Cursor shapes that do not recolor text (bar, underline, hollow) and the
-/// scrollbar. Rebuilt every update; cheap and independent of row caches.
+/// line of the pinned header. Rebuilt every update; cheap and independent of row caches.
 fn build_overlay(m: &crate::fonts::CellMetrics, theme: &Theme, view: &GridView<'_>, out: &mut Vec<RectInstance>) {
     let (cw, ch) = (m.width as f32, m.height as f32);
     if let Some(c) = view.cursor
@@ -803,34 +803,7 @@ fn build_overlay(m: &crate::fonts::CellMetrics, theme: &Theme, view: &GridView<'
     }
     if view.sticky_header {
         let t = (m.underline_thickness as f32).max(1.0);
-        out.push(RectInstance { rect: [0.0, ch - t, view.cols as f32 * cw, t], color: rgba(theme.scrollbar_thumb, 0x60) });
-    }
-    if let Some(sb) = view.scrollbar {
-        let track_h = view.rows as f32 * ch;
-        let right = view.cols as f32 * cw;
-        let w = (cw * 0.6).round().max(4.0);
-        let x = right - w;
-        out.push(RectInstance {
-            rect: [x, 0.0, w, track_h],
-            color: rgba(theme.scrollbar_thumb, theme.scrollbar_track_alpha),
-        });
-        let th = (sb.height * track_h).max(16.0).min(track_h);
-        let ty = (sb.top * track_h).clamp(0.0, track_h - th);
-        let a = if sb.hovered { 230 } else { 150 };
-        out.push(RectInstance { rect: [x, ty, w, th], color: rgba(theme.scrollbar_thumb, a) });
-        // The marks over the thumb: a line across the track at each prompt, a shorter one, in the colour of the find,
-        // at each match.
-        for mark in view.marks {
-            let y = (mark.at.clamp(0.0, 1.0) * track_h).min(track_h - 2.0).round();
-            let (left, width, color) = match mark.kind {
-                crate::cell::MarkKind::Prompt => (x, w, rgba(theme.foreground, 170)),
-                // The red of the scheme, as a shell paints an error.
-                crate::cell::MarkKind::Failed => (x, w, rgba(theme.ansi[1], 255)),
-                crate::cell::MarkKind::Match => (x + w / 2.0, w / 2.0, rgba(theme.search_match_bg, 255)),
-                crate::cell::MarkKind::CurrentMatch => (x, w, rgba(theme.search_current_bg, 255)),
-            };
-            out.push(RectInstance { rect: [left, y, width, 2.0], color });
-        }
+        out.push(RectInstance { rect: [0.0, ch - t, view.cols as f32 * cw, t], color: rgba(theme.header_line, 0x60) });
     }
 }
 

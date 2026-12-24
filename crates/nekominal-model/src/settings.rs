@@ -54,6 +54,30 @@ impl RightClick {
     }
 }
 
+/// When a pane shows its scrollbar: the three choices of macOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scrollbar {
+    /// Always with a mouse connected, only when scrolling with nothing but a touchpad.
+    Auto,
+    /// Over the text while the view scrolls, then it fades away.
+    Scrolling,
+    /// In a gutter of its own beside the text.
+    Always,
+}
+
+impl Scrollbar {
+    pub const ALL: [Scrollbar; 3] = [Scrollbar::Auto, Scrollbar::Scrolling, Scrollbar::Always];
+
+    pub fn text(self) -> Text {
+        match self {
+            Scrollbar::Auto => Text::CommonAuto,
+            Scrollbar::Scrolling => Text::ScrollbarScrolling,
+            Scrollbar::Always => Text::BellSoundAlways,
+        }
+    }
+}
+
 /// What a program in a pane may do with the clipboard through OSC 52.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -685,6 +709,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub tabs: Tabs,
     pub scrollback: u32,
+    pub scrollbar: Scrollbar,
     /// Profile id; empty selects the first discovered profile.
     pub default_profile: String,
     pub profiles: Vec<CustomProfile>,
@@ -764,6 +789,7 @@ impl Default for Settings {
             appearance: Appearance { backdrop: DEFAULT_BACKDROP, opacity: 0.72, tab_bar_density: TabBarDensity::Comfortable },
             tabs: Tabs::default(),
             scrollback: 10_000,
+            scrollbar: Scrollbar::Auto,
             default_profile: String::new(),
             profiles: Vec::new(),
             snippets: Vec::new(),
@@ -1361,6 +1387,14 @@ pub fn parse(source: Option<&str>) -> Parsed {
             sidebar_width: Some(number(&tabs, "sidebarWidth", d.tabs.sidebar_width, (0.0, SIDEBAR_WIDTH_RANGE.1), "tabs", &mut problems)).filter(|w| *w > 0.0).map_or(0.0, |w| w.max(SIDEBAR_WIDTH_RANGE.0)),
         },
         scrollback: number(&root, "scrollback", d.scrollback as f64, (0.0, 100_000.0), "", &mut problems) as u32,
+        scrollbar: one_of(
+            &root,
+            "scrollbar",
+            &[("auto", Scrollbar::Auto), ("scrolling", Scrollbar::Scrolling), ("always", Scrollbar::Always)],
+            d.scrollbar,
+            "",
+            &mut problems,
+        ),
         default_profile: text(&root, "defaultProfile", &d.default_profile, "", &mut problems),
         profiles: read_profiles(&root, &mut problems),
         snippets: read_snippets(&root, &mut problems),
@@ -1882,6 +1916,16 @@ mod tests {
         assert!(Settings::default().explorer_menu);
         let written = round_trips(Settings { explorer_menu: false, ..Settings::default() });
         assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), serde_json::json!({ "explorerMenu": false }));
+    }
+
+    #[test]
+    fn the_scrollbar_goes_by_the_devices_unless_the_file_says_and_that_is_written_back() {
+        assert_eq!(Settings::default().scrollbar, Scrollbar::Auto);
+        for (name, mode) in [("scrolling", Scrollbar::Scrolling), ("always", Scrollbar::Always)] {
+            assert_eq!(parsed_ok(&format!(r#""scrollbar": "{name}""#)).scrollbar, mode);
+            let written = round_trips(Settings { scrollbar: mode, ..Settings::default() });
+            assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), serde_json::json!({ "scrollbar": name }));
+        }
     }
 
     #[test]

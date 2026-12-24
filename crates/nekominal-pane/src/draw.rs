@@ -26,19 +26,10 @@ pub struct PaneRenderer {
     focused: bool,
     /// The cursor is in the "on" phase of its blink (or does not blink).
     cursor_on: bool,
-    /// The lines of the prompts the shell marked, and of the matches of the find bar with the one it is on: the marks of
-    /// the scrollbar.
-    prompt_lines: Vec<i32>,
-    /// Where the output of each command that failed starts.
-    failed_lines: Vec<i32>,
     /// The labels of hint mode, at the cells they are drawn over: whole while they can still be picked, cut to what is
     /// left to type, and gone when hint mode ends.
     hint_labels: Vec<(usize, usize, String)>,
     labelled: Vec<r::Cell>,
-    find_lines: Vec<(i32, bool)>,
-    /// The left button holds the thumb of the scrollbar: it is drawn lit.
-    thumb_lit: bool,
-    marks: Vec<r::ScrollMark>,
     /// The pictures in view, from the last snapshot.
     images: Vec<r::ImageView>,
 }
@@ -80,13 +71,8 @@ impl PaneRenderer {
             force_draw: true,
             focused: true,
             cursor_on: true,
-            prompt_lines: Vec::new(),
-            failed_lines: Vec::new(),
             hint_labels: Vec::new(),
             labelled: Vec::new(),
-            find_lines: Vec::new(),
-            thumb_lit: false,
-            marks: Vec::new(),
             images: Vec::new(),
         })
     }
@@ -164,21 +150,9 @@ impl PaneRenderer {
         self.force_draw = true;
     }
 
-    /// The lines of the matches of the find bar (grid lines, below 0 in the scrollback), the one it is on marked: they
-    /// show on the scrollbar.
-    pub fn set_find_lines(&mut self, lines: Vec<(i32, bool)>) {
-        if lines != self.find_lines {
-            self.find_lines = lines;
-            self.force_draw = true;
-        }
-    }
-
-    /// The left button holds the thumb of the scrollbar or not.
-    pub fn set_thumb_lit(&mut self, lit: bool) {
-        if lit != self.thumb_lit {
-            self.thumb_lit = lit;
-            self.force_draw = true;
-        }
+    /// The colours the pane is drawn in, with those its program changed.
+    pub fn shown_theme(&self) -> r::Theme {
+        view::themed(&self.theme, &self.snapshot)
     }
 
     /// The phase of the blink of the cursor, driven by the window's timer: off hides the cursor until it is on again.
@@ -253,8 +227,6 @@ impl PaneRenderer {
             core.flush_expired_sync(Instant::now());
             if core.take_dirty() {
                 core.snapshot(&mut self.snapshot);
-                self.prompt_lines = core.prompt_lines();
-                self.failed_lines = core.failed_command_lines();
                 true
             } else {
                 false
@@ -272,8 +244,6 @@ impl PaneRenderer {
             let (row, col) = term.lock().cursor_cell();
             r::Preedit { row: row as u16, col: col as u16, text: text.clone() }
         });
-        let scrollbar = view::scrollbar(&self.snapshot, !self.find_lines.is_empty()).map(|bar| r::Scrollbar { hovered: self.thumb_lit, ..bar });
-        self.marks = if scrollbar.is_some() { view::scroll_marks(&self.snapshot, &self.prompt_lines, &self.failed_lines, &self.find_lines) } else { Vec::new() };
         let themed = view::themed(&self.theme, &self.snapshot);
         self.renderer.set_theme(&if self.focused { themed } else { view::dimmed(&themed) });
         // The pinned prompt line and the labels of hint mode are drawn over a copy of the cells: the screen under them is
@@ -305,8 +275,6 @@ impl PaneRenderer {
             highlights: &self.highlights,
             hover_link: &self.hover_link,
             preedit: self.preedit_at.as_ref(),
-            scrollbar,
-            marks: &self.marks,
             sticky_header: sticky,
             images: &self.images,
         };

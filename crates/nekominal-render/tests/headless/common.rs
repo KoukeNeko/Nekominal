@@ -201,8 +201,6 @@ pub fn update(renderer: &mut Renderer, pane: &mut PaneState, scene: &Scene) -> U
             highlights: &scene.highlights,
             hover_link: &[],
             preedit: scene.preedit.as_ref(),
-            scrollbar: None,
-            marks: &[],
             sticky_header: false,
             images: &scene.images,
         },
